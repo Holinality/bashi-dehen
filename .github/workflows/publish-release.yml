@@ -1,18 +1,18 @@
-name: Publish verified 2.1.31 APKs
+name: Publish verified 2.1.33 APKs
 
 on:
   push:
     branches: [main]
     paths:
       - '.github/workflows/publish-release.yml'
-      - 'docs/releases/2.1.31.md'
+      - 'docs/releases/2.1.33.md'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: publish-v2.1.31
+  group: publish-v2.1.33
   cancel-in-progress: false
 
 jobs:
@@ -33,18 +33,18 @@ jobs:
           mkdir release-assets
           cd release-assets
           curl --fail --location --retry 3 --connect-timeout 20 --max-time 240 --proto '=https' --proto-redir '=https' --tlsv1.2 \
-            --output prdbus-2.1.31-r245-signed.apk \
-            https://bus.holinality.com/prdbus/prdbus-2.1.31-r245-signed.apk
+            --output prdbus-2.1.33-r247-signed.apk \
+            https://bus.holinality.com/prdbus/prdbus-2.1.33-r247-signed.apk
           curl --fail --location --retry 3 --connect-timeout 20 --max-time 240 --proto '=https' --proto-redir '=https' --tlsv1.2 \
-            --output prdbus-2.1.31-r245-clean-install-signed.apk \
-            https://bus.holinality.com/prdbus/prdbus-2.1.31-r245-clean-install-signed.apk
+            --output prdbus-2.1.33-r247-clean-install-signed.apk \
+            https://bus.holinality.com/prdbus/prdbus-2.1.33-r247-clean-install-signed.apk
           cat > SHA256SUMS.txt <<'CHECKSUMS'
-          e159df3c943869fd858b7ef60ea62a6c84993c393eba3d69eafe6eb19afd6a81  prdbus-2.1.31-r245-signed.apk
-          8cd76b84e17aa23c3fd01ccdb6cdeba9978ecc7031d558ae6fd6c0590247bd6c  prdbus-2.1.31-r245-clean-install-signed.apk
+          427e096a101cffe8af0ff11f593ef1a6c87f3cc4e8e3c6eca3e8c49f16f21b86  prdbus-2.1.33-r247-signed.apk
+          c249d7a1e93f01edc9023a5edeac820aaa610188ea1e8140537d70606761ebee  prdbus-2.1.33-r247-clean-install-signed.apk
           CHECKSUMS
           sha256sum --check SHA256SUMS.txt
-          test "$(stat -c %s prdbus-2.1.31-r245-signed.apk)" = 13132074
-          test "$(stat -c %s prdbus-2.1.31-r245-clean-install-signed.apk)" = 13132074
+          test "$(stat -c %s prdbus-2.1.33-r247-signed.apk)" = 12783685
+          test "$(stat -c %s prdbus-2.1.33-r247-clean-install-signed.apk)" = 12783685
       - name: Create a draft, verify uploaded files, then publish
         shell: bash
         env:
@@ -57,7 +57,7 @@ jobs:
           import urllib.error
           import urllib.request
           base = 'https://api.github.com/repos/Holinality/bashi-dehen/'
-          for path in ('releases/tags/v2.1.31', 'git/ref/tags/v2.1.31'):
+          for path in ('releases/tags/v2.1.33', 'git/ref/tags/v2.1.33'):
               request = urllib.request.Request(base + path, headers={
                   'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
                   'Accept': 'application/vnd.github+json',
@@ -66,36 +66,36 @@ jobs:
               })
               try:
                   with urllib.request.urlopen(request, timeout=30):
-                      raise SystemExit('Tag or release v2.1.31 already exists; stopping without changes.')
+                      raise SystemExit('Tag or release v2.1.33 already exists; stopping without changes.')
               except urllib.error.HTTPError as error:
                   if error.code != 404:
                       raise
           PY
-          gh release create v2.1.31 --repo Holinality/bashi-dehen \
-            --target "$GITHUB_SHA" --title '巴士得很 2.1.31' \
-            --notes-file docs/releases/2.1.31.md --draft
-          gh release upload v2.1.31 --repo Holinality/bashi-dehen \
-            release-assets/prdbus-2.1.31-r245-signed.apk \
-            release-assets/prdbus-2.1.31-r245-clean-install-signed.apk \
+          gh release create v2.1.33 --repo Holinality/bashi-dehen \
+            --target "$GITHUB_SHA" --title '巴士得很 2.1.33' \
+            --notes-file docs/releases/2.1.33.md --draft
+          gh release upload v2.1.33 --repo Holinality/bashi-dehen \
+            release-assets/prdbus-2.1.33-r247-signed.apk \
+            release-assets/prdbus-2.1.33-r247-clean-install-signed.apk \
             release-assets/SHA256SUMS.txt
-          gh release view v2.1.31 --repo Holinality/bashi-dehen --json assets,isDraft,tagName > release-assets/uploaded.json
+          gh release view v2.1.33 --repo Holinality/bashi-dehen --json assets,isDraft,tagName > release-assets/uploaded.json
           python3 - <<'PY'
           import json
           from pathlib import Path
           data = json.loads(Path('release-assets/uploaded.json').read_text())
           expected = {
-              'prdbus-2.1.31-r245-signed.apk': 13132074,
-              'prdbus-2.1.31-r245-clean-install-signed.apk': 13132074,
+              'prdbus-2.1.33-r247-signed.apk': 12783685,
+              'prdbus-2.1.33-r247-clean-install-signed.apk': 12783685,
               'SHA256SUMS.txt': Path('release-assets/SHA256SUMS.txt').stat().st_size,
           }
-          assert data['isDraft'] and data['tagName'] == 'v2.1.31', 'Unexpected release state'
+          assert data['isDraft'] and data['tagName'] == 'v2.1.33', 'Unexpected release state'
           assert {asset['name']: asset['size'] for asset in data['assets']} == expected, 'Unexpected uploaded assets'
           PY
           mkdir verify-assets
-          gh release download v2.1.31 --repo Holinality/bashi-dehen --dir verify-assets \
-            --pattern prdbus-2.1.31-r245-signed.apk \
-            --pattern prdbus-2.1.31-r245-clean-install-signed.apk \
+          gh release download v2.1.33 --repo Holinality/bashi-dehen --dir verify-assets \
+            --pattern prdbus-2.1.33-r247-signed.apk \
+            --pattern prdbus-2.1.33-r247-clean-install-signed.apk \
             --pattern SHA256SUMS.txt
           cmp release-assets/SHA256SUMS.txt verify-assets/SHA256SUMS.txt
           (cd verify-assets && sha256sum --check SHA256SUMS.txt)
-          gh release edit v2.1.31 --repo Holinality/bashi-dehen --draft=false --latest
+          gh release edit v2.1.33 --repo Holinality/bashi-dehen --draft=false --latest
