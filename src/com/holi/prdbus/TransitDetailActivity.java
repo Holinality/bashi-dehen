@@ -190,12 +190,15 @@ public final class TransitDetailActivity extends ThemedActivity {
         for (ChelaileDataSource.TransitSegment segment : plan.segments) {
             if (!"walk".equals(segment.type)) rides++;
         }
+        String price=getIntent().getStringExtra("metroPrice");
         TextView overview = text("  " + (rides <= 1 ? "直达" : (rides - 1) + "次换乘")
-                + (plan.cost == null || plan.cost.isEmpty() ? "" : "  ·  " + plan.cost + "元"), 13, Ui.MUTED, false);
+                + (price!=null?"  ·  "+price:plan.cost == null || plan.cost.isEmpty() ? "" : "  ·  " + plan.cost + "元"), 13, Ui.MUTED, false);
         overview.setPadding(0, 0, 0, dp(3));
         headline.addView(overview, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         card.addView(headline, matchWrap());
+        String mileage=getIntent().getStringExtra("metroMileage");
+        if(mileage!=null&&!mileage.isEmpty())card.addView(text("乘车里程"+mileage+" · 票价以实际扣费为准",13,Ui.MUTED,false));
         TagFlowLayout chips = new TagFlowLayout(this);
         chips.setPadding(0, dp(12), 0, 0);
         for (int i = 0; i < plan.segments.size(); i++) {

@@ -423,36 +423,7 @@ final class MapView extends View implements OsmMapAccess.Listener {
             }
         }
 
-        for (NearbyStation station : stations) {
-            if (station.name != null && station.name.equals(selectedStationName)) {
-                // 选中站：橙色大圆点 + 白描边 + 橙色标签（变色高亮）
-                double[] selPixel = pxWgs(centerLat, centerLon);
-                float[] selScreen = toScreen(station.lat, station.lon, selPixel);
-                selectedStroke.setStyle(Paint.Style.STROKE);
-                selectedStroke.setStrokeWidth(4 * density);
-                selectedStroke.setColor(Color.WHITE);
-                selectedFill.setStyle(Paint.Style.FILL);
-                selectedFill.setColor(Color.rgb(255, 109, 0));
-                canvas.drawCircle(selScreen[0], selScreen[1], 13 * density, selectedStroke);
-                canvas.drawCircle(selScreen[0], selScreen[1], 13 * density, selectedFill);
-                markerLabel.setColor(Color.rgb(255, 109, 0));
-                markerLabel.setTextSize(13 * density);
-                markerLabel.setStrokeWidth(3 * density);
-                markerLabel.setStyle(Paint.Style.STROKE);
-                markerLabel.setColor(Color.WHITE);
-                canvas.drawText((station.subway ? "地铁 " : "公交 ") + station.name,
-                        selScreen[0] + 16 * density, selScreen[1] - 12 * density, markerLabel);
-                markerLabel.setStyle(Paint.Style.FILL);
-                markerLabel.setColor(Color.rgb(255, 109, 0));
-                canvas.drawText((station.subway ? "地铁 " : "公交 ") + station.name,
-                        selScreen[0] + 16 * density, selScreen[1] - 12 * density, markerLabel);
-            } else {
-                drawMarker(canvas, station.lat, station.lon,
-                        station.subway ? Color.rgb(230, 81, 0) : Color.rgb(21, 101, 192),
-                        station.name, station.subway ? "地铁" : "公交");
-            }
-        }
-
+        drawNearby(canvas,centerPixel);
         // 线路：站点连线 + 站点圆点 + 车辆位置（车来了式）
         if (!routePoints.isEmpty()) {
             routePaint.setStyle(Paint.Style.STROKE);
@@ -578,22 +549,68 @@ final class MapView extends View implements OsmMapAccess.Listener {
                 getHeight() - 8 * density, textPaint);
     }
 
-    private void drawMarker(Canvas canvas, double lat, double lon, int color, String name, String type) {
-        double[] centerPixel = pxWgs(centerLat, centerLon);
-        float[] screen = toScreen(lat, lon, centerPixel);
-        float radius = 9 * density;
-        markerStroke.setStyle(Paint.Style.STROKE);
-        markerStroke.setStrokeWidth(3 * density);
-        markerStroke.setColor(Color.WHITE);
+    private final java.util.Map<android.graphics.RectF,NearbyStation> labels=new java.util.LinkedHashMap<>();
+
+    private void drawNearby(Canvas canvas,double[] center) {
+        float d=density;
+        labels.clear();
         markerFill.setStyle(Paint.Style.FILL);
-        markerFill.setColor(color);
-        canvas.drawCircle(screen[0], screen[1], radius, markerStroke);
-        canvas.drawCircle(screen[0], screen[1], radius, markerFill);
-        markerLabel.setColor(color);
-        markerLabel.setTextSize(11 * density);
-        markerLabel.setStrokeWidth(2 * density);
+        markerStroke.setStyle(Paint.Style.STROKE);
+        markerStroke.setStrokeWidth(d);
         markerLabel.setStyle(Paint.Style.FILL);
-        canvas.drawText(type + " " + name, screen[0] + radius + 3 * density, screen[1] - radius, markerLabel);
+        markerLabel.setFakeBoldText(true);
+        markerLabel.setTextSize(13*d);
+        ArrayList<android.graphics.RectF> used=new ArrayList<>();
+        used.add(new android.graphics.RectF(getWidth()-58*d,getHeight()-174*d,getWidth(),getHeight()));
+        if(hasUserLocation){
+            float[] me=toScreen(userLat,userLon,center);
+            used.add(new android.graphics.RectF(me[0]-15*d,me[1]-23*d,me[0]+60*d,me[1]+15*d));
+        }
+        // Reserve actual marker positions before placing any station names.
+        for(NearbyStation station:stations){
+            float[] p=toScreen(station.lat,station.lon,center);
+            used.add(new android.graphics.RectF(p[0]-7*d,p[1]-7*d,p[0]+7*d,p[1]+7*d));
+        }
+        for(int pass=0;pass<2;pass++) for(NearbyStation station:stations){
+            String title=station.name;
+            if(title==null||title.isEmpty())continue;
+            boolean active=title.equals(selectedStationName);
+            if(active!=(pass==0))continue;
+            float[] p=toScreen(station.lat,station.lon,center);
+            float x=p[0],y=p[1];
+            if(x<0||y<0||x>getWidth()||y>getHeight())continue;
+            int tint=active?0xff1456a1:station.subway?0xffb85018:0xff2075cb;
+            markerFill.setColor(Color.WHITE);
+            canvas.drawCircle(x,y,(active?10:7)*d,markerFill);
+            markerFill.setColor(tint);
+            canvas.drawCircle(x,y,(active?8:5)*d,markerFill);
+            markerFill.setColor(Color.WHITE);
+            canvas.drawCircle(x,y,(active?3.5f:2)*d,markerFill);
+            int n=markerLabel.breakText(title,true,Math.min(145*d,getWidth()*.5f),null);
+            if(n<title.length())title=title.substring(0,n)+"…";
+            float w=markerLabel.measureText(title)+18*d,h=26*d;
+            float mid=Math.max(5*d,Math.min(x-w/2,getWidth()-w-5*d));
+            float[] lefts={mid,mid,x+12*d,x-12*d-w};
+            float[] tops={y-12*d-h,y+12*d,y-h/2,y-h/2};
+            for(int k=0;k<4;k++){
+                float l=lefts[k],t=tops[k];
+                if(l<4*d||t<4*d||l+w>getWidth()-4*d||t+h>getHeight()-20*d)continue;
+                android.graphics.RectF rect=new android.graphics.RectF(l,t,l+w,t+h);
+                boolean blocked=false;
+                for(android.graphics.RectF other:used)if(android.graphics.RectF.intersects(rect,other)){blocked=true;break;}
+                if(blocked)continue;
+                labels.put(rect,station);
+                used.add(new android.graphics.RectF(l-4*d,t-4*d,l+w+4*d,t+h+4*d));
+                markerFill.setColor(active?tint:Color.WHITE);
+                canvas.drawRoundRect(rect,9*d,9*d,markerFill);
+                markerStroke.setColor(active?tint:0xffb6cde3);
+                canvas.drawRoundRect(rect,9*d,9*d,markerStroke);
+                markerLabel.setColor(active?Color.WHITE:station.subway?0xffa64512:0xff164579);
+                canvas.drawText(title,l+9*d,rect.centerY()-(markerLabel.ascent()+markerLabel.descent())/2,markerLabel);
+                break;
+            }
+        }
+        markerLabel.setFakeBoldText(false);
     }
 
     private float[] toScreen(double lat, double lon, double[] centerPixel) {
@@ -692,6 +709,13 @@ final class MapView extends View implements OsmMapAccess.Listener {
 
     private void handleTap(float x, float y) {
         double[] centerPixel = pxWgs(centerLat, centerLon);
+        for(java.util.Map.Entry<android.graphics.RectF,NearbyStation> item:labels.entrySet()){
+            if(item.getKey().contains(x,y) && stations.contains(item.getValue())){
+                setSelectedStation(item.getValue().name);
+                if(stationTapListener!=null)stationTapListener.onStationTap(item.getValue());
+                return;
+            }
+        }
         NearbyStation best = null;
         float bestDistance = Float.MAX_VALUE;
         for (NearbyStation station : stations) {

@@ -294,6 +294,16 @@ public final class MetroNetworkActivity extends ThemedActivity {
         LinearLayout.LayoutParams querySpace = Ui.matchWrap();
         querySpace.topMargin = dp(8);
         stationCard.addView(actions, querySpace);
+        if(preview!=null && !preview.tracks.isEmpty()){
+            TextView metrics=new TextView(this);
+            Ui.type(metrics,14,true);
+            metrics.setTextColor(Ui.PRIMARY_DARK);
+            metrics.setGravity(android.view.Gravity.CENTER);
+            metrics.setPadding(0,dp(6),0,0);
+            metrics.setText((preview.rideKm>0?preview.mileage()+"   ·   ":"")+previewFare());
+            metrics.setOnClickListener(v->openPreview());
+            stationCard.addView(metrics,Ui.matchWrap());
+        }
     }
 
     private Button plannerButton(boolean online) {
@@ -446,11 +456,20 @@ public final class MetroNetworkActivity extends ThemedActivity {
         return null;
     }
 
+    private String previewFare(){
+        String amount=preview.plan.cost;
+        if(amount!=null && amount.trim().matches("[¥￥]?[0-9]+([.][0-9]+)?元?") &&
+                amount.matches(".*[1-9].*"))return "票价约 "+amount.replace("元","")+" 元";
+        return preview.estimatedFare>0?"预估票价 "+preview.estimatedFare+" 元":"票价待确认";
+    }
+
     private void openPreview() {
         if (preview == null || previewStart == null || destination == null) return;
         CityInfo city = CityInfo.find(destination.city);
         Intent detail = new Intent(this, TransitDetailActivity.class)
                 .putExtra("plan", preview.plan)
+                .putExtra("metroMileage",preview.mileage())
+                .putExtra("metroPrice",preview.tracks.isEmpty()?null:previewFare())
                 .putExtra("origin", previewStart.name).putExtra("destination", destination.name)
                 .putExtra("cityName", destination.city).putExtra("cityId", city == null ? "" : city.chelaileId)
                 .putExtra("resolvedDirections", preview.directions).putExtra("offlineMetro", !previewOnline);

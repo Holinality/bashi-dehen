@@ -1202,28 +1202,42 @@ public final class MainActivity extends ThemedActivity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         TextView icon = new TextView(this);
         icon.setText("");
-        Ui.icon(icon, stop.subway ? "metro" : "bus", MUTED);
-        icon.setTextSize(20);
-        head.addView(icon);
+        Ui.icon(icon, stop.subway ? "metro" : "bus", stop.subway ? ACCENT : PRIMARY);
+        icon.setGravity(Gravity.CENTER);
+        icon.setBackground(Ui.rounded(this,Ui.LIGHT_BLUE,12));
+        head.addView(icon,new LinearLayout.LayoutParams(dp(38),dp(38)));
         LinearLayout textBox = new LinearLayout(this);
         textBox.setOrientation(LinearLayout.VERTICAL);
         textBox.setPadding(dp(10), 0, 0, 0);
         TextView name = new TextView(this);
         name.setText(stop.name);
-        name.setTextSize(17);
+        Ui.type(name,18,true);
         name.setTextColor(TEXT);
-        name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         textBox.addView(name);
-        TextView dist = new TextView(this);
-        String distText = stop.distanceM > 0 ? "距离约 " + stop.distanceM + " 米" : "";
-        if (stop.lines != null && !stop.lines.isEmpty()) {
-            distText = distText.isEmpty() ? stop.lines.size() + " 条线路" : distText + " · " + stop.lines.size() + " 条线路";
+        java.util.Map<String,String> routes=new java.util.LinkedHashMap<>();
+        if(stop.lines!=null)for(ChelaileDataSource.LineArrival li:stop.lines){
+            if(li.name!=null&&!li.name.trim().isEmpty()){
+                String key=normalizeBusLineName(li.name);
+                if(!routes.containsKey(key))routes.put(key,li.name);
+            }
         }
-        dist.setText(distText);
-        dist.setTextSize(12);
-        dist.setTextColor(MUTED);
-        dist.setPadding(0, dp(2), 0, 0);
-        textBox.addView(dist);
+        String anchor=searchResultsActive?"距搜索点":"距离";
+        String distance=stop.distanceM>=0?anchor+"约 "+(stop.distanceM+" 米"):"";
+        String count=routes.isEmpty()?"":routes.size()+" 条线路";
+        if(!distance.isEmpty()||!count.isEmpty()){
+            android.text.SpannableString info=new android.text.SpannableString(distance+
+                    (distance.isEmpty()||count.isEmpty()?"":"   ·   ")+count);
+            if(!distance.isEmpty()){
+                info.setSpan(new android.text.style.ForegroundColorSpan(PRIMARY),0,distance.length(),33);
+                info.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),0,distance.length(),33);
+            }
+            TextView meta=new TextView(this);
+            meta.setTextColor(MUTED);
+            meta.setTextSize(14);
+            meta.setPadding(0,dp(3),0,0);
+            meta.setText(info);
+            textBox.addView(meta);
+        }
         head.addView(textBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         // 收藏按钮
         final TextView star = new CenteredIconView(this,"star",PRIMARY);
@@ -1262,33 +1276,43 @@ public final class MainActivity extends ThemedActivity {
             lines.setPadding(0, dp(3), 0, 0);
             card.addView(lines);
         } else if (stop.lines != null && !stop.lines.isEmpty()) {
-            // 车来了站牌式：线路 chips 横向滚动
-            java.util.Set<String> seenNames = new java.util.LinkedHashSet<>();
-            for (ChelaileDataSource.LineArrival li : stop.lines) {
-                if (li.name != null && !li.name.isEmpty()) seenNames.add(li.name);
-            }
-            if (!seenNames.isEmpty()) {
-                HorizontalScrollView scroll = new HorizontalScrollView(this);
-                scroll.setHorizontalScrollBarEnabled(false);
-                LinearLayout chipRow = new LinearLayout(this);
-                chipRow.setOrientation(LinearLayout.HORIZONTAL);
-                chipRow.setPadding(0, dp(6), 0, dp(2));
-                for (String lineName : seenNames) {
-                    TextView chip = new TextView(this);
-                    chip.setText(lineName);
-                    chip.setTextSize(12);
-                    chip.setTextColor(LINE_COLOR);
-                    chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-                    chip.setPadding(dp(10), dp(3), dp(10), dp(3));
-                    chip.setBackground(rounded(Ui.SURFACE, 12));
-                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    clp.setMargins(0, 0, dp(6), 0);
-                    chipRow.addView(chip, clp);
+            TagFlowLayout chips=new TagFlowLayout(this);
+            chips.setPadding(0,dp(12),0,0);
+            int shown=0;
+            for(String route:routes.values()){
+                boolean more=routes.size()>8 && shown==7;
+                TextView chip=new TextView(this);
+                chip.setText(more?"+"+(routes.size()-shown):route);
+                chip.setTextSize(14);
+                chip.setGravity(Gravity.CENTER);
+                chip.setMinWidth(dp(48));
+                chip.setPadding(dp(10),dp(5),dp(10),dp(5));
+                chip.setTextColor(more?Ui.ON_PRIMARY:Ui.PRIMARY_DARK);
+                chip.setBackground(Ui.rounded(this,more?PRIMARY:Ui.LIGHT_BLUE,8));
+                chips.addView(chip);
+                if(more){
+                    chip.setContentDescription("展开所有线路");
+                    chip.setOnClickListener(v->{
+                        chips.removeView(v);
+                        int index=0;
+                        for(String rest:routes.values()){
+                            if(index++<7)continue;
+                            TextView extra=new TextView(this);
+                            extra.setText(rest);
+                            extra.setTextSize(14);
+                            extra.setGravity(Gravity.CENTER);
+                            extra.setMinWidth(dp(48));
+                            extra.setPadding(dp(10),dp(5),dp(10),dp(5));
+                            extra.setTextColor(Ui.PRIMARY_DARK);
+                            extra.setBackground(Ui.rounded(this,Ui.LIGHT_BLUE,8));
+                            chips.addView(extra);
+                        }
+                    });
+                    break;
                 }
-                scroll.addView(chipRow);
-                card.addView(scroll);
+                shown++;
             }
+            if(!routes.isEmpty())card.addView(chips,Ui.matchWrap());
         }
         card.setOnClickListener(v -> onStopSelected(s));
         pressFeedback(card);

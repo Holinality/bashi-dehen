@@ -96,10 +96,62 @@ final class MetroNetwork {
         final ChelaileDataSource.TransitPlan plan;
         final int[] directions;
         final List<List<Node>> tracks;
+        final double rideKm;
+        final int estimatedFare;
+        String mileage(){
+            return rideKm>0?String.format(java.util.Locale.CHINA,"约 %.1f 公里",rideKm):"";
+        }
+        static int price(String city,double km){
+            if(!(km>0)||Double.isInfinite(km))return 0;
+            if("广州".equals(city)||"深圳".equals(city)||"佛山".equals(city)){
+                if(km<=4)return 2;
+                if(km<=12)return 2+(int)Math.ceil((km-4)/4);
+                if(km<=24)return 4+(int)Math.ceil((km-12)/6);
+                return 6+(int)Math.ceil((km-24)/8);
+            }
+            if("北京".equals(city)){
+                if(km<=6)return 3;
+                if(km<=12)return 4;
+                if(km<=22)return 5;
+                if(km<=32)return 6;
+                return 6+(int)Math.ceil((km-32)/20);
+            }
+            if("上海".equals(city)){
+                if(km<=16)return 3+(int)Math.ceil(Math.max(0,km-4)/4);
+                if(km<=30)return 6+(int)Math.ceil((km-16)/7);
+                if(km<=50)return 8+(int)Math.ceil((km-30)/10);
+                return 10+(int)Math.ceil((km-50)/15);
+            }
+            return 0;
+        }
         Journey(ChelaileDataSource.TransitPlan plan, int[] directions, List<List<Node>> tracks) {
             this.plan = plan;
             this.directions = directions;
             this.tracks = tracks;
+            // Station-to-station distance excludes transfer walks. It is an estimate, not tariff mileage.
+            double km=0;
+            String city="";
+            boolean ordinary=true,valid=true;
+            for(List<Node> path:tracks){
+                if(path.size()<2){valid=false;continue;}
+                String id=path.get(0).line.networkId+" "+path.get(0).line.name;
+                if(id.matches(".*(机场线|机场快|大兴机场|首都机场|磁浮|市域|金山铁路|有轨|APM|城际|云巴).*"))ordinary=false;
+                for(int i=0;i<path.size();i++){
+                    Stop b=path.get(i).stop;
+                    String c=Regions.normalizeCity(b.city);
+                    if(city.isEmpty())city=c;
+                    if(!city.equals(c)&&!(("广州".equals(c)||"佛山".equals(c))&&("广州".equals(city)||"佛山".equals(city))))ordinary=false;
+                    if(i==0)continue;
+                    Stop a=path.get(i-1).stop;
+                    double leg=GeoUtils.distanceKm(a.lat,a.lon,b.lat,b.lon);
+                    if(!(leg>0)||leg>100)valid=false;
+                    km+=leg;
+                }
+            }
+            for(ChelaileDataSource.TransitSegment leg:plan.segments)if("出站换乘".equals(leg.name))ordinary=false;
+            rideKm=valid?km:0;
+            estimatedFare=ordinary?price(city,rideKm):0;
+
         }
     }
 
