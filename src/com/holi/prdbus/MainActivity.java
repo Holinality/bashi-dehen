@@ -1200,10 +1200,7 @@ public final class MainActivity extends ThemedActivity {
 
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView icon = new TextView(this);
-        icon.setText("");
-        Ui.icon(icon, stop.subway ? "metro" : "bus", stop.subway ? ACCENT : PRIMARY);
-        icon.setGravity(Gravity.CENTER);
+        TextView icon = new CenteredIconView(this,stop.subway ? "metro" : "bus",stop.subway ? ACCENT : PRIMARY);
         icon.setBackground(Ui.rounded(this,Ui.LIGHT_BLUE,12));
         head.addView(icon,new LinearLayout.LayoutParams(dp(38),dp(38)));
         LinearLayout textBox = new LinearLayout(this);

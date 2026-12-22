@@ -93,7 +93,7 @@ final class MygolbsDataSource {
     static String cityAt(double lat, double lon) throws Exception {
         String name = request(LIVE, "108", "LAT", "" + lat, "LNG", "" + lon,
                 "MYLAT", "" + lat, "MYLNG", "" + lon).optString("msg").trim();
-        return name.matches("[\\p{IsHan}]{2,20}") ? Regions.normalizeCity(name) : "";
+        return name.matches("[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]{2,20}") ? Regions.normalizeCity(name) : "";
     }
 
     static List<ChelaileDataSource.NearbyStop> nearby(String cityId, double lat, double lon) throws Exception {

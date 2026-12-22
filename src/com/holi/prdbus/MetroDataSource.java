@@ -244,7 +244,7 @@ public final class MetroDataSource {
         if ("广佛线".equals(line.name)) return "广州";
         String owner = PublicMetro.owner(line.name);
         if (!owner.isEmpty()) return owner;
-        java.util.regex.Matcher prefix = java.util.regex.Pattern.compile("^([\\p{IsHan}]+?)(?=[0-9]|APM)").matcher(line.name);
+        java.util.regex.Matcher prefix = java.util.regex.Pattern.compile("^([\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]+?)(?=[0-9]|APM)").matcher(line.name);
         if (prefix.find() && !Regions.province(prefix.group(1)).isEmpty()) return prefix.group(1);
         return line.name.length() >= 2 ? line.name.substring(0, 2) : "广州";
     }

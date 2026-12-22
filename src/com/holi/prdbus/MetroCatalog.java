@@ -99,7 +99,7 @@ final class MetroCatalog {
         while (m.find()) if (!numbers.contains(m.group(1))) numbers.add(m.group(1));
         Matcher alias = Pattern.compile("[（(](\\d+)号线[）)]").matcher(raw);
         while (alias.find()) if (!numbers.contains(alias.group(1))) numbers.add(alias.group(1));
-        if (numbers.isEmpty()) return local.matches("[\\p{IsHan}]{2,16}线") ? city + local : "";
+        if (numbers.isEmpty()) return local.matches("[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]{2,16}线") ? city + local : "";
         Collections.sort(numbers, (a, b) -> Integer.compare(Integer.parseInt(a), Integer.parseInt(b)));
         String name = city + join(numbers, "/") + "号线";
         if ("佛山7号线".equals(name)) name = "广州7号线";

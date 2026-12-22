@@ -252,7 +252,7 @@ final class MetroRepository {
 
     private static String fileName(String city) {
         for (int i = 0; i < CITIES.length; i++) if (CITIES[i].equals(city)) return "city-" + i + ".cache";
-        if (!city.matches("[\\p{IsHan}]{2,12}")) throw new IllegalArgumentException("unsupported metro city");
+        if (!city.matches("[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]{2,12}")) throw new IllegalArgumentException("unsupported metro city");
         return "city-" + city + ".cache";
     }
 
