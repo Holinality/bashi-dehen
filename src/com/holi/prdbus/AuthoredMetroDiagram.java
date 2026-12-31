@@ -146,6 +146,7 @@ final class AuthoredMetroDiagram {
             layout.displayStops.add(new MetroDiagramLayout.DisplayStop(name,stop.optString("status",""),point,
                     anchor==null?new MetroDiagramLayout.LabelAnchor(28,10,"start"):label(anchor)));
         }
+        layout.alignTransfers();
         return layout.stops.size()==model.stops.size()&&layout.lines.size()==model.lines.size()?layout:null;
     }
 

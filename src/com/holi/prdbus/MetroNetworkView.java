@@ -34,7 +34,7 @@ final class MetroNetworkView extends View {
             this.colour = colour;
             this.name = name;
             this.segments = segments;
-            path.computeBounds(bounds,true);bounds.inset(-.001f,-.001f);
+            path.computeBounds(bounds,true);bounds.inset(-1f,-1f);
         }
     }
 
@@ -105,12 +105,16 @@ final class MetroNetworkView extends View {
     private final List<Track> tracks = new ArrayList<>();
     private final List<SharedTrack> sharedTracks = new ArrayList<>();
     private final List<Track> routeTracks = new ArrayList<>();
-    private final Set<MetroNetwork.Stop> routeStops=new HashSet<>();
+    private final Path routeWalks = new Path();
+    private final Path passages = new Path();
+    private final Set<MetroNetwork.Stop> routeStops = new java.util.LinkedHashSet<>();
+    private final Set<MetroNetwork.Stop> routeTransfers = new java.util.LinkedHashSet<>();
     private final List<RailSegment> edges = new ArrayList<>();
     private final Map<Long, List<RailSegment>> edgeIndex = new java.util.HashMap<>();
     private float edgeCell = 1f;
     private final List<RectF> labels = new ArrayList<>();
     private final List<RectF> authoredMarkers = new ArrayList<>();
+    private final List<MetroNetwork.Stop> labelOrder = new ArrayList<>();
     private final Map<MetroNetwork.Stop, RectF> stationLabels = new java.util.LinkedHashMap<>();
     private final Set<String> visibleLineLabels = new HashSet<>();
     private final Path districtOutline = new Path();
@@ -175,7 +179,13 @@ final class MetroNetworkView extends View {
                     float distance = dx * dx + dy * dy;
                     float radius=dp(26);
                     if(layout!=null&&layout.authored())radius=Math.max(radius,
-                            (stop.transfer()?layout.authoredTransferRadius:layout.authoredStopRadius)*zoom+dp(4));
+                            layout.markerRadius(stop)*zoom+dp(4));
+                    if(layout!=null && layout.separatedPorts.containsKey(stop)) {
+                        for(PointF port:layout.separatedPorts.get(stop)){
+                            float px=x+port.x*zoom-event.getX(),py=y+port.y*zoom-event.getY();
+                            distance=Math.min(distance,px*px+py*py);
+                        }
+                    }
                     if (distance < radius*radius && distance < best) { best = distance; hit = stop; }
                 }
                 if (hit == null) return false;
@@ -308,6 +318,27 @@ final class MetroNetworkView extends View {
             tracks.add(new Track(path, lineColour(line.getKey()), displayLine(line.getKey()), segments));
         }
         }
+        labelOrder.clear();
+        if (layout!=null && layout.authored()) {
+            labelOrder.addAll(stationPoints.keySet());
+            Collections.sort(labelOrder,(a,b)->{
+                int result=StationLabelPlacement.compare(a.transfer(),authoredName(a),point(a).y,
+                        b.transfer(),authoredName(b),point(b).y);
+                return result!=0?result:Float.compare(point(a).x,point(b).x);
+            });
+        }
+        passages.rewind();
+        if(layout!=null)for(Map.Entry<MetroNetwork.Stop,List<PointF>> entry:layout.separatedPorts.entrySet()){
+            PointF a=point(entry.getKey());
+            for(PointF b:entry.getValue())edges.add(new RailSegment(a.x,a.y,b.x,b.y));
+        }
+        for (MetroNetwork.Stop[] pair : model.passages) {
+            PointF a = point(pair[0]), b = point(pair[1]);
+            if (a == null || b == null) continue;
+            passages.moveTo(a.x, a.y);
+            passages.lineTo(b.x, b.y);
+            edges.add(new RailSegment(a.x,a.y,b.x,b.y));
+        }
         edgeIndex.clear();
         edgeCell = Math.max(.01f, Math.max(bounds.width(), bounds.height()) / 48f);
         for (RailSegment edge : edges) {
@@ -433,6 +464,8 @@ final class MetroNetworkView extends View {
 
     private void focusPoint(PointF location) {
         zoom = Math.max(zoom, fit * 5f);
+        if (layout != null && layout.authored())
+            zoom = Math.max(zoom, dp(14) / layout.authoredTextSize);
         x = getWidth() / 2f - location.x * zoom;
         y = getHeight() / 2f - location.y * zoom;
         clampPan();
@@ -447,10 +480,27 @@ final class MetroNetworkView extends View {
 
     void showRoute(MetroNetwork.Journey route) {
         routeTracks.clear();
+        routeWalks.rewind();
         routeStops.clear();
+        routeTransfers.clear();
         if(route==null){invalidate();return;}
         RectF extents=new RectF();boolean bounded=false;
+        for (MetroNetwork.Stop[] walk : route.footpaths) {
+            PointF a = point(walk[0]), b = point(walk[1]);
+            if (a == null || b == null) continue;
+            routeTransfers.add(walk[0]);
+            routeTransfers.add(walk[1]);
+            routeWalks.moveTo(a.x,a.y);
+            routeWalks.lineTo(b.x,b.y);
+            if (!bounded) { extents.set(a.x,a.y,a.x,a.y); bounded = true; }
+            else extents.union(a.x,a.y);
+            extents.union(b.x,b.y);
+        }
+        int segment = 0;
         for(List<MetroNetwork.Node> leg:route.tracks) {
+            while (segment < route.directions.length && route.directions[segment] < 0) segment++;
+            boolean through = segment < route.staysOnTrain.length && route.staysOnTrain[segment++];
+            if (!through && !leg.isEmpty() && !routeStops.isEmpty()) routeTransfers.add(leg.get(0).stop);
             for(MetroNetwork.Node node:leg)routeStops.add(node.stop);
             if(leg.size()<2)continue;
             Path path=new Path();boolean drawn=false;
@@ -518,7 +568,8 @@ final class MetroNetworkView extends View {
 
     private void scaleBy(float factor, float centerX, float centerY) {
         if (Float.isNaN(factor) || Float.isInfinite(factor) || factor <= 0) return;
-        float maxZoom=fit*(layout!=null&&layout.authored()?48:24);
+        float maxZoom=layout!=null&&layout.authored()
+                ?Math.max(fit*48,dp(40)/layout.authoredTextSize):fit*24;
         float next = Math.max(fit, Math.min(maxZoom, zoom * factor));
         x = centerX - (centerX - x) * next / zoom;
         y = centerY - (centerY - y) * next / zoom;
@@ -575,19 +626,22 @@ final class MetroNetworkView extends View {
             paint.setColor(track.colour);
             canvas.drawPath(track.path, paint);
         }
+        drawPassages(canvas);
         canvas.restore();
         paint.setPathEffect(null);
         paint.setStyle(Paint.Style.FILL);
         for (MetroNetwork.Stop stop : model.stops)
-            if (mapped(stop) && (zoom >= fit * 1.5f || stop == selected || stop == origin))
+            if (mapped(stop) && (zoom >= fit * 1.5f || stop == selected || stop == origin || routeTransfers.contains(stop)))
                 drawStop(canvas, stop);
 
         labels.clear();
         stationLabels.clear();
         if (selected != null) drawLabel(canvas, selected, true);
         if (origin != null && origin != selected) drawLabel(canvas, origin, true);
-        for (MetroNetwork.Stop stop : model.stops)
-            if (routeStops.contains(stop) && stop != selected && stop != origin) drawLabel(canvas, stop, false);
+        for (MetroNetwork.Stop stop : routeTransfers)
+            if (stop != selected && stop != origin) drawLabel(canvas, stop, true);
+        for (MetroNetwork.Stop stop : routeStops)
+            if (stop != selected && stop != origin && !routeTransfers.contains(stop)) drawLabel(canvas, stop, false);
         if (routeTracks.isEmpty() && zoom >= fit * 1.8f) {
             for (MetroNetwork.Stop stop : model.stops) {
                 if (stop != selected && stop != origin && stop.transfer()) drawLabel(canvas, stop, false);
@@ -601,6 +655,17 @@ final class MetroNetworkView extends View {
         if (userVisible) drawUser(canvas);
     }
 
+    private void drawPassages(Canvas canvas) {
+        boolean active = !routeWalks.isEmpty();
+        if (!active && (passages.isEmpty() || !routeTracks.isEmpty() || zoom < fit * 1.5f)) return;
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(active ? Ui.PRIMARY_DARK : Ui.MUTED);
+        paint.setStrokeWidth(dp(active ? 2.5f : 1.75f) / zoom);
+        paint.setPathEffect(new android.graphics.DashPathEffect(new float[]{dp(3)/zoom,dp(4)/zoom},0));
+        canvas.drawPath(active ? routeWalks : passages, paint);
+        paint.setPathEffect(null);
+    }
+
     /** 规整图模式下，只绘制确实拿到了图纸坐标的车站。 */
     private void drawAuthored(Canvas canvas) {
         authoredMarkers.clear();
@@ -608,7 +673,7 @@ final class MetroNetworkView extends View {
         viewport.set((-x-dp(24))/zoom,(-y-dp(24))/zoom,(getWidth()-x+dp(24))/zoom,(getHeight()-y+dp(24))/zoom);
         canvas.save();canvas.translate(x,y);canvas.scale(zoom,zoom);
         paint.setStyle(Paint.Style.STROKE);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
-        paint.setStrokeWidth(layout.authoredStrokeWidth);
+        paint.setStrokeWidth(Math.max(layout.authoredStrokeWidth,dp(layout.minimumOverviewStrokeDp)/zoom));
         for(Track track:tracks) {
             if(!RectF.intersects(viewport,track.bounds))continue;
             paint.setColor(track.colour);paint.setAlpha(routeTracks.isEmpty()?255:Ui.NIGHT?35:26);
@@ -617,10 +682,34 @@ final class MetroNetworkView extends View {
         paint.setAlpha(255);
         for(Track track:routeTracks) {
             if(!RectF.intersects(viewport,track.bounds))continue;
-            paint.setStrokeWidth(layout.authoredStrokeWidth+8);paint.setColor(Ui.SURFACE);canvas.drawPath(track.path,paint);
-            paint.setStrokeWidth(layout.authoredStrokeWidth+3);paint.setColor(track.colour);canvas.drawPath(track.path,paint);
+            float width = Math.max(layout.authoredStrokeWidth+3,dp(3.75f)/zoom);
+            paint.setStrokeWidth(width + Math.max(5, dp(2)/zoom));paint.setColor(Ui.SURFACE);canvas.drawPath(track.path,paint);
+            paint.setStrokeWidth(width);paint.setColor(track.colour);canvas.drawPath(track.path,paint);
         }
-        if(zoom>=fit*1.5f) {
+        drawPassages(canvas);
+        boolean readable=layout.authoredTextSize*zoom>=dp(10.5f);
+        if(!layout.separatedPorts.isEmpty()&&(readable||zoom>=fit*1.5f)){
+            paint.setStrokeWidth(dp(1.75f)/zoom);
+            paint.setPathEffect(new android.graphics.DashPathEffect(new float[]{dp(3)/zoom,dp(4)/zoom},0));
+            for(Map.Entry<MetroNetwork.Stop,List<PointF>> entry:layout.separatedPorts.entrySet()){
+                MetroNetwork.Stop stop=entry.getKey();
+                PointF a=point(stop);
+                boolean active=stop==selected||stop==origin||routeTransfers.contains(stop);
+                int colour=active?Ui.PRIMARY:Ui.MUTED;
+                for(PointF b:entry.getValue()) {
+                    paint.setStyle(Paint.Style.STROKE);paint.setColor(colour);
+                    canvas.drawLine(a.x,a.y,b.x,b.y,paint);
+                    if(!viewport.contains(b.x,b.y))continue;
+                    rememberAuthoredMarker(b,layout.authoredStopRadius);
+                    paint.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(b.x,b.y,layout.authoredStopRadius,paint);
+                    paint.setColor(Ui.SURFACE);
+                    canvas.drawCircle(b.x,b.y,layout.authoredStopRadius-2,paint);
+                }
+            }
+            paint.setPathEffect(null);
+        }
+        if(zoom>=fit*1.5f || readable) {
             for(MetroNetwork.Stop stop:model.stops)drawAuthoredStop(canvas,stop);
             for(MetroDiagramLayout.DisplayStop stop:layout.displayStops) {
                 PointF point=stop.point;
@@ -633,24 +722,30 @@ final class MetroNetworkView extends View {
         } else {
             if(selected!=null)drawAuthoredStop(canvas,selected);
             if(origin!=null&&origin!=selected)drawAuthoredStop(canvas,origin);
+            for (MetroNetwork.Stop stop : routeTransfers)
+                if (stop != selected && stop != origin) drawAuthoredStop(canvas,stop);
         }
         canvas.restore();paint.setAlpha(255);paint.setStyle(Paint.Style.FILL);
         labels.clear();stationLabels.clear();
-        float textSize=layout.authoredTextSize*zoom;
-        boolean readable=textSize>=dp(10.5f);
         if(readable) {
             if(selected!=null)drawAuthoredLabel(canvas,selected,true);
             if(origin!=null&&origin!=selected)drawAuthoredLabel(canvas,origin,true);
-            for(MetroNetwork.Stop stop:model.stops)
-                if(stop!=selected&&stop!=origin)drawAuthoredLabel(canvas,stop,false);
+            for(MetroNetwork.Stop stop:routeTransfers)
+                if(stop!=selected&&stop!=origin)drawAuthoredLabel(canvas,stop,true);
+            for(MetroNetwork.Stop stop:routeStops)
+                if(stop!=selected&&stop!=origin&&!routeTransfers.contains(stop))drawAuthoredLabel(canvas,stop,false);
+            for(MetroNetwork.Stop stop:labelOrder)
+                if(stop!=selected&&stop!=origin&&!routeStops.contains(stop)&&!routeTransfers.contains(stop))
+                    drawAuthoredLabel(canvas,stop,false);
             for(MetroDiagramLayout.DisplayStop stop:layout.displayStops)
                 drawAuthoredDisplayLabel(canvas,stop);
             if(routeTracks.isEmpty())drawAuthoredBadges(canvas);
         } else {
-            // The geometry remains proportional while zoomed out. Only the
-            // selected station gets a readable screen-sized label at overview.
+            // Keep only the two endpoints and actual line changes legible at overview.
             if(selected!=null)drawAuthoredSelectionLabel(canvas,selected);
             if(origin!=null&&origin!=selected)drawAuthoredSelectionLabel(canvas,origin);
+            for(MetroNetwork.Stop stop:routeTransfers)
+                if(stop!=selected&&stop!=origin)drawAuthoredSelectionLabel(canvas,stop);
         }
         if(userVisible)drawUser(canvas);
         paint.setTextScaleX(1);paint.setAlpha(255);
@@ -658,10 +753,10 @@ final class MetroNetworkView extends View {
 
     private void drawAuthoredStop(Canvas canvas,MetroNetwork.Stop stop) {
         PointF point=point(stop);if(point==null||!viewport.contains(point.x,point.y))return;
-        boolean emphasized=stop==selected||stop==origin;
+        boolean emphasized=stop==selected||stop==origin||routeTransfers.contains(stop);
         boolean muted=!routeTracks.isEmpty()&&!routeStops.contains(stop)&&!emphasized;
-        float radius=stop.transfer()?layout.authoredTransferRadius:layout.authoredStopRadius;
-        if(emphasized)radius=Math.max(radius,dp(8.5f)/zoom);
+        float radius=layout.markerRadius(stop);
+        if(emphasized)radius=Math.max(radius,dp(stop==selected||stop==origin?8.5f:6f)/zoom);
         rememberAuthoredMarker(point,radius);
         paint.setStyle(Paint.Style.FILL);paint.setColor(Ui.SURFACE);paint.setAlpha(255);
         canvas.drawCircle(point.x,point.y,radius,paint);
@@ -683,7 +778,7 @@ final class MetroNetworkView extends View {
     private void drawAuthoredLabel(Canvas canvas,MetroNetwork.Stop stop,boolean important) {
         PointF point=point(stop);if(point==null)return;
         float sx=x+point.x*zoom,sy=y+point.y*zoom;
-        float radius=(stop.transfer()?layout.authoredTransferRadius:layout.authoredStopRadius)*zoom;
+        float radius=layout.markerRadius(stop)*zoom;
         if(!authoredMarkerVisible(sx,sy,radius))return;
         MetroDiagramLayout.LabelAnchor anchor=layout.authoredLabels.get(stop);
         authoredTextPaint();String text=authoredName(stop);float width=paint.measureText(text);
@@ -713,7 +808,7 @@ final class MetroNetworkView extends View {
         String[] rows={text};float width=paint.measureText(text),extra=0;
         StationLabelPlacement.Box box=placeAuthoredName(sx,sy,left,baseline,width,extra,radius);
         int count=text.codePointCount(0,text.length());
-        if(box==null&&count>=4) {
+        if(box==null&&count>=3) {
             int split=text.offsetByCodePoints(0,(count+1)/2);
             rows=new String[]{text.substring(0,split),text.substring(split)};
             width=Math.max(paint.measureText(rows[0]),paint.measureText(rows[1]));extra=paint.getFontSpacing();
@@ -730,7 +825,25 @@ final class MetroNetworkView extends View {
             extra=(rows.length-1)*paint.getFontSpacing();
             box=placeAuthoredName(sx,sy,sx-width/2,baseline,width,extra,radius);
         }
-        if(box==null)return false;
+        if(box==null && count>=2 && count<=5 && text.matches("[\\u3400-\\u9fff]+")) {
+            rows=new String[count];width=0;
+            for(int i=0;i<count;i++) {
+                rows[i]=text.substring(i,i+1);
+                width=Math.max(width,paint.measureText(rows[i]));
+            }
+            extra=(count-1)*paint.getFontSpacing();
+            box=placeAuthoredName(sx,sy,sx-width/2,baseline-extra/2,width,extra,radius);
+        }
+        if(box==null) {
+            float original=paint.getTextSize(),compact=12*getResources().getDisplayMetrics().scaledDensity;
+            if(original<=compact)return false;
+            paint.setTextSize(compact);
+            float factor=compact/original;
+            boolean placed=drawPlacedAuthoredName(canvas,text,sx,sy,sx+(left-sx)*factor,
+                    sy+(baseline-sy)*factor,radius,colour,alpha);
+            paint.setTextSize(original);
+            return placed;
+        }
         for(int i=0;i<rows.length;i++)drawAuthoredText(canvas,rows[i],
                 box.left+(width-paint.measureText(rows[i]))/2,box.baseline+i*paint.getFontSpacing(),colour,alpha);
         label.set(box.left-2*zoom,box.top,box.left+width+2*zoom,box.bottom);
@@ -795,29 +908,26 @@ final class MetroNetworkView extends View {
         return true;
     }
 
+    private static final int[] BADGE_DX = {0,0,0,1,-1,1,-1,1,-1};
+    private static final int[] BADGE_DY = {0,-1,1,0,0,-1,-1,1,1};
     private void drawAuthoredBadges(Canvas canvas) {
         authoredTextPaint();
+        float size=paint.getTextSize();
         for(MetroDiagramLayout.Badge badge:layout.authoredBadges) {
-            float left=x+(badge.x-badge.width/2)*zoom,top=y+(badge.y-layout.authoredTextSize)*zoom;
-            label.set(left,top,left+badge.width*zoom,top+badge.height*zoom);
-            if(!authoredLabelFits(label,8))continue;
-            boolean collision=false;
-            for(MetroNetwork.Stop stop:model.stops) {
-                PointF point=point(stop);if(point==null)continue;
-                float radius=(stop.transfer()?layout.authoredTransferRadius:layout.authoredStopRadius)*zoom;
-                float sx=x+point.x*zoom,sy=y+point.y*zoom;
-                float dx=Math.max(label.left,Math.min(sx,label.right))-sx;
-                float dy=Math.max(label.top,Math.min(sy,label.bottom))-sy;
-                if(dx*dx+dy*dy<(radius+8*zoom)*(radius+8*zoom)){collision=true;break;}
+            float width=paint.measureText(badge.text),hw=width/2+size*.32f,hh=size*.7f;
+            float cx=x+badge.x*zoom,cy=y+(badge.y-layout.authoredTextSize*.35f)*zoom;
+            if(cx+hw+size*2<0||cx-hw-size*2>getWidth()||cy+size*3<0||cy-size*3>getHeight())continue;
+            for(int i=0;i<BADGE_DX.length;i++) {
+                float mx=cx+BADGE_DX[i]*size*1.8f,my=cy+BADGE_DY[i]*size*1.6f;
+                label.set(mx-hw,my-hh,mx+hw,my+hh);
+                if(!authoredLabelFits(label,8))continue;
+                paint.setColor(badge.colour);paint.setAlpha(255);paint.setStyle(Paint.Style.FILL);
+                canvas.drawRoundRect(label,size*.18f,size*.18f,paint);
+                paint.setColor(ReadableColors.foreground(badge.colour));
+                canvas.drawText(badge.text,mx-width/2,my-(paint.ascent()+paint.descent())/2,paint);
+                labels.add(new RectF(label));
+                break;
             }
-            if(collision)continue;
-            paint.setColor(badge.colour);paint.setAlpha(255);paint.setStyle(Paint.Style.FILL);
-            canvas.drawRoundRect(label,5*zoom,5*zoom,paint);
-            float available=Math.max(1,(badge.width-16)*zoom),width=paint.measureText(badge.text);
-            paint.setTextScaleX(Math.min(1,available/Math.max(1,width)));
-            width=paint.measureText(badge.text);paint.setColor(ReadableColors.foreground(badge.colour));
-            canvas.drawText(badge.text,x+badge.x*zoom-width/2,y+badge.y*zoom,paint);
-            paint.setTextScaleX(1);labels.add(new RectF(label));
         }
     }
 
@@ -838,7 +948,7 @@ final class MetroNetworkView extends View {
         if (point == null) return;
         float sx = x + point.x * zoom, sy = y + point.y * zoom;
         if (!visible(sx, sy)) return;
-        boolean emphasized = stop == selected || stop == origin;
+        boolean emphasized = stop == selected || stop == origin || routeTransfers.contains(stop);
         boolean muted=!routeTracks.isEmpty()&&!routeStops.contains(stop)&&!emphasized;
         float radius = dp(emphasized ? 8.5f : stop.transfer() ? (zoom < fit * 1.5f ? 4.2f : 6.1f) : 3f);
         List<PointF> ports=layout==null?null:layout.ports.get(stop);

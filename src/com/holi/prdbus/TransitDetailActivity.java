@@ -191,7 +191,7 @@ public final class TransitDetailActivity extends ThemedActivity {
             if (!"walk".equals(segment.type)) rides++;
         }
         String price=getIntent().getStringExtra("metroPrice");
-        TextView overview = text("  " + (rides <= 1 ? "直达" : (rides - 1) + "次换乘")
+        TextView overview = text("  " + (rides == 0 ? "站内步行" : rides == 1 ? "直达" : (rides - 1) + "次换乘")
                 + (price!=null?"  ·  "+price:plan.cost == null || plan.cost.isEmpty() ? "" : "  ·  " + plan.cost + "元"), 13, Ui.MUTED, false);
         overview.setPadding(0, 0, 0, dp(3));
         headline.addView(overview, new LinearLayout.LayoutParams(0,
@@ -213,7 +213,7 @@ public final class TransitDetailActivity extends ThemedActivity {
             chips.addView(chip);
         }
         card.addView(chips, matchWrap());
-        TextView meta = text(offlineMetro ? "站到站估算 · 含换乘时间 · 候车另计"
+        TextView meta = text(offlineMetro ? (rides==0?"沿站内通道步行，无需出闸":"站到站估算 · 含换乘与预计候车时间")
                 : "共 " + rides + " 段乘车   ·   步行 " + plan.walkingDistance + " 米", 13, Ui.MUTED, false);
         meta.setPadding(0, dp(12), 0, 0);
         card.addView(meta);
@@ -349,6 +349,7 @@ public final class TransitDetailActivity extends ThemedActivity {
         String label = segment.distance > 0
                 ? "🚶  步行 " + segment.distance + " 米"
                 : offlineMetro ? "🚶  换乘" : "🚶  站内换乘";
+        if (offlineMetro && "站内通道".equals(segment.name)) label = "站内步行  ·  " + segment.from + " → " + segment.to;
         if (segment.durationMin > 0) label += "（约" + segment.durationMin + "分钟）";
         TextView walk = text(label, 13, Ui.MUTED, false);
         walk.setPadding(dp(12), dp(9), dp(12), dp(9));

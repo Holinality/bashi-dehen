@@ -42,10 +42,14 @@ final class MetroTimes {
         return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
     }
 
+    private static boolean guangzhouExpress(String name, String number) {
+        return name.startsWith("广州" + number + "号线") || name.startsWith(number + "号线");
+    }
+
     /** 快线识别：广州18/22号线、深圳11/14号线为大站快线，发车间隔更大。 */
     static boolean isExpressLine(String lineName) {
         if (lineName == null) return false;
-        if (lineName.contains("18号线") || lineName.contains("22号线")) return true;
+        if (guangzhouExpress(lineName, "18") || guangzhouExpress(lineName, "22")) return true;
         return lineName.startsWith("深圳")
                 && (lineName.contains("11号线") || lineName.contains("14号线"));
     }
@@ -53,8 +57,8 @@ final class MetroTimes {
     /** 按线路类型校准的旅行速度（km/min），用于官方时间缺失时的站间估算。 */
     static double speedKmPerMin(String lineName) {
         if (lineName == null) return 0.55;
-        if (lineName.contains("18号线")) return 1.3;   // 160km/h 快线，全程约 78km/h
-        if (lineName.contains("22号线")) return 0.9;   // 全程约 54km/h
+        if (guangzhouExpress(lineName, "18")) return 1.3;   // 160km/h 快线，全程约 78km/h
+        if (guangzhouExpress(lineName, "22")) return 0.9;   // 全程约 54km/h
         if (lineName.startsWith("深圳")
                 && (lineName.contains("11号线") || lineName.contains("14号线"))) return 0.95;
         if (lineName.contains("APM")) return 0.42;     // 胶轮捷运，速度较低

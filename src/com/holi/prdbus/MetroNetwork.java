@@ -14,7 +14,7 @@ final class MetroNetwork {
     enum Area {
         BEIJING("北京", "11", "https://map.bjsubway.com/mobile", "北京"),
         SHANGHAI("上海", "31", "https://www.shhk.gov.cn/xwzx/002008/002008040/20240922/5bca6d54-4f4d-4a6f-b307-e93a5f31bd6f.html", "上海"),
-        GUANGFO("广佛", "44", "https://www.huadu.gov.cn/gzhdjt/img/1/1542/1542142/10586818.jpg", "广州", "佛山"),
+        GUANGFO("广佛", "44", "https://cs.gzmtr.com/", "广州", "佛山"),
         SHENZHEN("深圳", "44", "https://www.szmc.net/shentieyunying/yunyingfuwu/szsgdjtyyxlwlt/", "深圳");
 
         final String label, province, official;
@@ -32,19 +32,22 @@ final class MetroNetwork {
     }
 
     static final class Stop {
-        final String key, name, city;
+        final String key, name, city, searchName;
         final double lat, lon;
         final List<Node> services = new ArrayList<>();
 
         Stop(String key, String name, String city, double lat, double lon) {
             this.key = key;
             this.name = name;
+            this.searchName = normalize(name);
             this.city = city;
             this.lat = lat;
             this.lon = lon;
         }
 
+        boolean hasFootpath;
         boolean transfer() {
+            if (hasFootpath) return true;
             String network = services.get(0).line.networkId;
             for (Node node : services) if (!network.equals(node.line.networkId)) return true;
             return false;
@@ -55,15 +58,23 @@ final class MetroNetwork {
         final MetroDataSource.MetroLine line;
         final MetroDataSource.Station station;
         final Stop stop;
+        final int index;
         final List<Edge> edges = new ArrayList<>(4);
 
-        Node(MetroDataSource.MetroLine line, MetroDataSource.Station station, Stop stop) {
+        Node(MetroDataSource.MetroLine line, MetroDataSource.Station station, Stop stop, int index) {
+            this.index = index;
             this.line = line;
             this.station = station;
             this.stop = stop;
         }
     }
 
+    private static final int CHANGE = -1, THROUGH = -2, FOOTPATH = -3, PASSAGE = -4;
+    static final int TAOJIN_LINE_12_MIN = 6, TAOJIN_LINE_13_MIN = 11;
+    static String passageTimes() {
+        return "5 ↔ 12 号线约 " + TAOJIN_LINE_12_MIN + " 分钟，5 ↔ 13 号线约 " + TAOJIN_LINE_13_MIN + " 分钟";
+    }
+    final List<Stop[]> passages = new ArrayList<>();
     private static final class Edge {
         final Node from, to;
         final int minutes, direction;
@@ -77,7 +88,7 @@ final class MetroNetwork {
 
     enum Preference { FASTEST, FEWER_TRANSFERS }
 
-    private static final class Step implements Comparable<Step> {
+    private static final class Step {
         final Node node;
         final int minutes,transfers,direction,waiting;
         final Step previous;
@@ -86,16 +97,14 @@ final class MetroNetwork {
             this.node=node;this.minutes=minutes;this.transfers=transfers;this.direction=direction;
             this.previous=previous;this.via=via;this.waiting=waiting;
         }
-        @Override public int compareTo(Step other) {
-            int time=Integer.compare(minutes,other.minutes);
-            return time==0?Integer.compare(transfers,other.transfers):time;
-        }
     }
 
     static final class Journey {
         final ChelaileDataSource.TransitPlan plan;
-        final int[] directions;
+        final int[] directions, waitMinutes;
         final List<List<Node>> tracks;
+        final boolean[] staysOnTrain;
+        final List<Stop[]> footpaths = new ArrayList<>();
         final double rideKm;
         final int estimatedFare;
         String mileage(){
@@ -124,7 +133,31 @@ final class MetroNetwork {
             }
             return 0;
         }
+        int transferCount() {
+            int changes = tracks.size() - 1;
+            for (boolean through : staysOnTrain) if (through) changes--;
+            return Math.max(0, changes);
+        }
+        boolean hasMissingWindow() {
+            int leg = 0;
+            for (int i = 0; i < directions.length; i++) {
+                if (directions[i] < 0) continue;
+                Node board = tracks.get(leg++).get(0);
+                if (!staysOnTrain[i] && !MetroSchedule.hasWindow(board.line,board.index,directions[i] == 0)) return true;
+            }
+            return false;
+        }
+
         Journey(ChelaileDataSource.TransitPlan plan, int[] directions, List<List<Node>> tracks) {
+            this(plan, directions, tracks, null);
+        }
+        Journey(ChelaileDataSource.TransitPlan plan, int[] directions, List<List<Node>> tracks, int[] waits) {
+            this.waitMinutes = waits == null ? new int[directions.length] : waits;
+            this.staysOnTrain = new boolean[directions.length];
+            // The local router always inserts a walk between separate rides.
+            // Online plans can omit a transfer, so never infer through running there.
+            if (waits != null) for (int i = 1; i < directions.length; i++)
+                staysOnTrain[i] = directions[i] >= 0 && directions[i - 1] >= 0;
             this.plan = plan;
             this.directions = directions;
             this.tracks = tracks;
@@ -144,6 +177,11 @@ final class MetroNetwork {
                     if(i==0)continue;
                     Stop a=path.get(i-1).stop;
                     double leg=GeoUtils.distanceKm(a.lat,a.lon,b.lat,b.lon);
+                    Node prev=path.get(i-1), next=path.get(i);
+                    boolean forward=next.index==prev.index+1 ||
+                            (prev.line.ring && prev.index>1 && next.index==0);
+                    double track=forward ? prev.station.segKm : next.station.segKm;
+                    if(track>0 && track<=100)leg=track;
                     if(!(leg>0)||leg>100)valid=false;
                     km+=leg;
                 }
@@ -151,7 +189,6 @@ final class MetroNetwork {
             for(ChelaileDataSource.TransitSegment leg:plan.segments)if("出站换乘".equals(leg.name))ordinary=false;
             rideKm=valid?km:0;
             estimatedFare=ordinary?price(city,rideKm):0;
-
         }
     }
 
@@ -163,7 +200,7 @@ final class MetroNetwork {
 
     MetroNetwork(Area area, List<MetroDataSource.MetroLine> source) {
         for (MetroDataSource.MetroLine line : source) {
-            if (line.networkId.contains("有轨电车") || line.networkId.contains("云巴")) continue;
+            if (line.networkId.contains("有轨电车") || line.networkId.contains("云巴") || line.name.contains("云巴")) continue;
             String city = MetroDataSource.cityOfLine(line);
             if (!area.cities.contains(city) || line.stations.size() < 2) continue;
             List<Node> ordered = new ArrayList<>(line.stations.size());
@@ -177,7 +214,7 @@ final class MetroNetwork {
                 }
                 double[] wgs = Coord.gcjToWgs(station.lat, station.lon);
                 Stop stop = stopFor(station.name, stationCity(line, city, i), wgs[0], wgs[1]);
-                Node node = new Node(line, station, stop);
+                Node node = new Node(line, station, stop, i);
                 stop.services.add(node);
                 if (!ordered.isEmpty() && ordered.get(i - 1) != null) {
                     Node previous = ordered.get(i - 1);
@@ -196,8 +233,27 @@ final class MetroNetwork {
         }
         for (Stop stop : stops) {
             for (Node from : stop.services) for (Node to : stop.services) {
-                if (from.line != to.line) from.edges.add(new Edge(from, to, 4, -1));
+                if (from.line == to.line) continue;
+                from.edges.add(new Edge(from, to, 4, CHANGE));
             }
+        }
+        if (area==Area.GUANGFO) connectWalk("淘金","建设六马路",TAOJIN_LINE_12_MIN,PASSAGE);
+    }
+
+    private void connectWalk(String name, String otherName, int minutes, int kind) {
+        List<Stop> a = byName.get(normalize(name)), b = byName.get(normalize(otherName));
+        if (a == null || b == null || a.size() != 1 || b.size() != 1) return;
+        Stop left = a.get(0), right = b.get(0);
+        if (!left.name.equals(name) || !right.name.equals(otherName)
+                || GeoUtils.distanceKm(left.lat,left.lon,right.lat,right.lon) > 1) return;
+        left.hasFootpath = right.hasFootpath = true;
+        if (kind == PASSAGE) passages.add(new Stop[]{left, right});
+        for (Node from : left.services) for (Node to : right.services) {
+            if (kind == PASSAGE && (!otherName.equals(MetroPatterns.passagePeer(from.line.networkId, name))
+                    || !name.equals(MetroPatterns.passagePeer(to.line.networkId, otherName)))) continue;
+            int walk = kind == PASSAGE && "广州13号线".equals(to.line.networkId) ? TAOJIN_LINE_13_MIN : minutes;
+            from.edges.add(new Edge(from,to,walk,kind));
+            to.edges.add(new Edge(to,from,walk,kind));
         }
     }
 
@@ -236,9 +292,9 @@ final class MetroNetwork {
         String wanted = normalize(query);
         List<Stop> matches = new ArrayList<>();
         if (wanted.isEmpty()) return matches;
-        for (Stop stop : stops) if (normalize(stop.name).contains(wanted)) matches.add(stop);
+        for (Stop stop : stops) if (stop.searchName.contains(wanted)) matches.add(stop);
         Collections.sort(matches, (a, b) -> {
-            int exact = Boolean.compare(normalize(b.name).equals(wanted), normalize(a.name).equals(wanted));
+            int exact = Boolean.compare(b.searchName.equals(wanted), a.searchName.equals(wanted));
             return exact == 0 ? a.name.compareTo(b.name) : exact;
         });
         return matches;
@@ -269,30 +325,37 @@ final class MetroNetwork {
     Journey plan(Stop origin,Stop destination,Preference preference,long now) {
         if (origin == null || destination == null || origin == destination) return null;
         Map<Node,List<Step>> best=new java.util.IdentityHashMap<>();
-        PriorityQueue<Step> queue = new PriorityQueue<>();
+        // Both costs are non-negative. The first settled destination wins under either ordering.
+        PriorityQueue<Step> queue = new PriorityQueue<>(32,(a,b) -> {
+            int time = Integer.compare(a.minutes, b.minutes);
+            int changes = Integer.compare(a.transfers, b.transfers);
+            if (preference == Preference.FEWER_TRANSFERS) return changes != 0 ? changes : time;
+            return time != 0 ? time : changes;
+        });
         for (Node node : origin.services) {
             Step first=new Step(node,0,0,-1,null,null,0);
             queue.add(first);List<Step> labels=new ArrayList<>();labels.add(first);best.put(node,labels);
         }
-        Step chosen=null;
-        java.util.Calendar clock=java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
-        if(now>=0)clock.setTimeInMillis(now);
-        double minute=clock.get(java.util.Calendar.HOUR_OF_DAY)*60+clock.get(java.util.Calendar.MINUTE)+clock.get(java.util.Calendar.SECOND)/60.0;
+        double minute = 0;
+        if (now >= 0) {
+            java.util.Calendar clock=java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
+            clock.setTimeInMillis(now);
+            minute=clock.get(java.util.Calendar.HOUR_OF_DAY)*60+clock.get(java.util.Calendar.MINUTE)+clock.get(java.util.Calendar.SECOND)/60.0;
+        }
         while (!queue.isEmpty()) {
             if(Thread.currentThread().isInterrupted())return null;
             Step step = queue.remove();
             if(!best.get(step.node).contains(step))continue;
-            if(step.node.stop==destination) {
-                if(chosen==null||better(step,chosen,preference))chosen=step;
-                continue;
-            }
+            if (step.node.stop == destination) return journey(step);
             for (Edge edge : step.node.edges) {
-                boolean transfer=edge.direction<0;
-                if(transfer&&(step.previous==null||(step.via!=null&&step.via.direction<0)))continue;
-                if(!transfer&&step.direction>=0&&step.direction!=edge.direction)continue;
-                int transfers=step.transfers+(transfer?1:0);
-                if(transfers>8)continue;
-                int waiting=now<0||transfer||step.direction>=0?0:boardingWait(step.node,edge.direction,minute+step.minutes);
+                boolean link = edge.direction < 0;
+                if (link && ((step.previous == null && edge.direction != FOOTPATH && edge.direction != PASSAGE)
+                        || (step.via != null && step.via.direction < 0))) continue;
+                if (!link && step.direction >= 0 && step.direction != edge.direction) continue;
+                boolean change = link && edge.direction != THROUGH && step.previous != null && edge.to.stop != destination;
+                int transfers = step.transfers + (change ? 1 : 0);
+                int waiting = now < 0 || link || step.direction >= 0 || step.direction == THROUGH
+                        ? 0 : boardingWait(step.node,edge.direction,minute+step.minutes);
                 int minutes=step.minutes+edge.minutes+waiting;
                 Step candidate=new Step(edge.to,minutes,transfers,edge.direction,step,edge,waiting);
                 List<Step> labels=best.get(edge.to);
@@ -304,23 +367,17 @@ final class MetroNetwork {
                 labels.add(candidate);queue.add(candidate);
             }
         }
-        return chosen==null?null:journey(chosen);
+        return null;
     }
 
-    private static boolean better(Step a,Step b,Preference preference) {
-        if(preference==Preference.FEWER_TRANSFERS&&a.transfers!=b.transfers)return a.transfers<b.transfers;
-        return a.minutes==b.minutes?a.transfers<b.transfers:a.minutes<b.minutes;
-    }
-
-    private int boardingWait(Node node,int direction,double minute) {
+    private synchronized int boardingWait(Node node,int direction,double minute) {
         MetroSchedule[] pair=schedules.get(node.line);
         if(pair==null) {
             double speed=MetroTimes.speedKmPerMin(node.line.name);
             pair=new MetroSchedule[]{new MetroSchedule(node.line,node.line.stations,true,speed),
                     new MetroSchedule(node.line,node.line.stations,false,speed)};schedules.put(node.line,pair);
         }
-        int index=lines.get(node.line).indexOf(node);
-        return pair[direction].waitingMinutes(index,minute,node.line.name);
+        return pair[direction].waitingMinutes(node.index,minute,node.line.name);
     }
 
     private Journey journey(Step end) {
@@ -330,10 +387,14 @@ final class MetroNetwork {
         List<ChelaileDataSource.TransitSegment> segments = new ArrayList<>();
         List<Integer> directions = new ArrayList<>();
         List<List<Node>> rideTracks=new ArrayList<>();
+        List<Integer> waits = new ArrayList<>();
         for (int i = 0; i < path.size();) {
             Step firstStep=path.get(i++);Edge start=firstStep.via;
+            if (start.direction == THROUGH) continue;
+            waits.add(firstStep.waiting);
             if (start.direction < 0) {
-                segments.add(new ChelaileDataSource.TransitSegment("walk", "",
+                String kind = start.direction == FOOTPATH ? "出站换乘" : start.direction == PASSAGE ? "站内通道" : "";
+                segments.add(new ChelaileDataSource.TransitSegment("walk", kind,
                         start.from.station.name, start.to.station.name, 0, -1, start.minutes));
                 directions.add(-1);
                 continue;
@@ -358,12 +419,18 @@ final class MetroNetwork {
             directions.add(start.direction);
             rideTracks.add(ride);
         }
-        int[] result = new int[directions.size()];
-        for (int i = 0; i < result.length; i++) result[i] = directions.get(i);
+        int[] result = new int[directions.size()], waitMinutes = new int[directions.size()];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = directions.get(i);
+            waitMinutes[i] = waits.get(i);
+        }
         // Retain the actual service-pattern nodes selected by the router.
         // Resolving by display name again can select a different same-name
         // branch (notably split services) and discard a perfectly valid route.
-        return new Journey(new ChelaileDataSource.TransitPlan(end.minutes,"",-1,segments),result,rideTracks);
+        Journey resultPlan = new Journey(new ChelaileDataSource.TransitPlan(end.minutes,"",-1,segments),result,rideTracks,waitMinutes);
+        for (Step step : path) if (step.via.direction == FOOTPATH || step.via.direction == PASSAGE)
+            resultPlan.footpaths.add(new Stop[]{step.via.from.stop, step.via.to.stop});
+        return resultPlan;
     }
 
     Journey matchOnline(ChelaileDataSource.TransitPlan plan, String city) {
@@ -419,8 +486,18 @@ final class MetroNetwork {
             verified.cityHint = segment.cityHint;
             matched.add(verified);
         }
-        return paths.isEmpty() ? null : new Journey(new ChelaileDataSource.TransitPlan(
+        if (paths.isEmpty()) return null;
+        Journey journey = new Journey(new ChelaileDataSource.TransitPlan(
                 plan.durationMin, plan.cost, plan.walkingDistance, matched), directions, paths);
+        // Keep provider durations intact and highlight a known internal connection on the map.
+        for (int i = 1; i < paths.size(); i++) {
+            List<Node> previous = paths.get(i-1);
+            Stop a = previous.get(previous.size()-1).stop, b = paths.get(i).get(0).stop;
+            for (Stop[] passage : passages)
+                if ((a==passage[0] && b==passage[1]) || (a==passage[1] && b==passage[0]))
+                    journey.footpaths.add(new Stop[]{a,b});
+        }
+        return journey;
     }
 
     private static List<Node> traceLeg(List<Node> route, int from, int to, int direction, boolean ring) {

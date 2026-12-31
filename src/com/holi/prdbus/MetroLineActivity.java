@@ -806,6 +806,8 @@ public final class MetroLineActivity extends ThemedActivity {
         String extra = metroLine != null && metroLine.exprStops.contains(station.name)
                 ? " · 快车停靠" : "";
         meta.setText(lineName + " · " + type + extra + (exchange.isEmpty() ? "" : " · " + exchange));
+        String passage = metroLine == null ? null : MetroPatterns.passagePeer(metroLine.networkId, station.name);
+        if (passage != null) meta.append("\n可经站内通道前往" + passage + "，无需出闸。\n" + MetroNetwork.passageTimes());
         if (station.branch && station.branchText != null && !station.branchText.isEmpty())
             meta.append("\n" + station.branchText);
         meta.setTextSize(13);

@@ -11,6 +11,14 @@ final class StationLabelPlacement {
         }
     }
     private StationLabelPlacement() {}
+    static int compare(boolean interchangeA,String textA,float yA,boolean interchangeB,String textB,float yB) {
+        if (interchangeA!=interchangeB) return interchangeA?-1:1;
+        // Compact interchange names fit beside large markers. Reserve wide gaps
+        // for longer ordinary names before placing the remaining short ones.
+        int byLength=interchangeA?Integer.compare(textA.length(),textB.length())
+                :Integer.compare(textB.length(),textA.length());
+        return byLength!=0?byLength:Float.compare(yA,yB);
+    }
     static float textSize(float worldTextSize,float zoom,float scaledDensity) {
         return Math.min(worldTextSize*zoom,16*scaledDensity);
     }
@@ -61,6 +69,22 @@ final class StationLabelPlacement {
                             viewportWidth,viewportHeight,margin,clear);
                     if(found!=null)return found;
                 }
+            }
+        }
+        // In narrow gaps between parallel lines the clear box often lies between
+        // two spokes. Search intermediate offsets only after the cheap checks fail.
+        float halfHeight=(descent-ascent+extraHeight)/2;
+        for(int ring=1;ring<=6;ring++) {
+            float offset=ring*step;
+            for(int sign=-1;sign<=1;sign+=2)for(int side=-1;side<=1;side+=2) {
+                float left=side>0?sx+horizontalGap:sx-horizontalGap-width;
+                float baseline=sy+sign*offset-halfHeight-ascent;
+                found=tryAt(left,baseline,width,ascent,descent,extraHeight,viewportWidth,viewportHeight,margin,clear);
+                if(found!=null)return found;
+                left=sx+sign*offset-width/2;
+                baseline=side>0?sy+verticalGap-ascent:sy-verticalGap-descent-extraHeight;
+                found=tryAt(left,baseline,width,ascent,descent,extraHeight,viewportWidth,viewportHeight,margin,clear);
+                if(found!=null)return found;
             }
         }
         return null;

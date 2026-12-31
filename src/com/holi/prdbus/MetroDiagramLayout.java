@@ -32,6 +32,54 @@ final class MetroDiagramLayout {
     final List<DisplayStop> displayStops = new ArrayList<>();
     final float authoredStrokeWidth = 11f, authoredTextSize = 30f;
     final float authoredStopRadius = 8f, authoredTransferRadius = 26f;
+    private final Map<MetroNetwork.Stop, Float> markerRadii = new IdentityHashMap<>();
+    final Map<MetroNetwork.Stop,List<PointF>> separatedPorts = new IdentityHashMap<>();
+
+    float markerRadius(MetroNetwork.Stop stop) {
+        Float adjusted = markerRadii.get(stop);
+        return adjusted != null ? adjusted : stop.transfer() ? authoredTransferRadius : authoredStopRadius;
+    }
+
+    // A single round marker should touch every platform. Preserve deliberately
+    // spaced tracks and distinct, widely separated entrances on the source drawing.
+    void alignTransfers() {
+        for (MetroNetwork.Stop stop : stops.keySet()) {
+            if (!stop.transfer()) continue;
+            PointF original = stops.get(stop);
+            float minX=Float.MAX_VALUE,minY=Float.MAX_VALUE,maxX=-Float.MAX_VALUE,maxY=-Float.MAX_VALUE;
+            double farthest=0;
+            for (MetroNetwork.Node node : stop.services) {
+                PointF p=nodePoints.get(node);
+                if (p==null) continue;
+                minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);
+                minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y);
+                farthest=Math.max(farthest,Math.hypot(original.x-p.x,original.y-p.y));
+            }
+            if (farthest<=authoredTransferRadius) continue;
+            PointF center=new PointF((minX+maxX)/2,(minY+maxY)/2);
+            double radius=0;
+            for (MetroNetwork.Node node : stop.services) {
+                PointF p=nodePoints.get(node);
+                if (p!=null) radius=Math.max(radius,Math.hypot(center.x-p.x,center.y-p.y));
+            }
+            if (radius<=authoredTransferRadius*1.5f) {
+                stops.put(stop,center);
+                ports.put(stop,Collections.singletonList(center));
+                markerRadii.put(stop,Math.max(authoredTransferRadius,(float)radius+1));
+            } else {
+                List<PointF> extra=new ArrayList<>();
+                for (MetroNetwork.Node node : stop.services) {
+                    PointF p=nodePoints.get(node);
+                    if(p==null||Math.hypot(original.x-p.x,original.y-p.y)<=authoredTransferRadius)continue;
+                    boolean duplicate=false;
+                    for(PointF seen:extra)if(Math.hypot(seen.x-p.x,seen.y-p.y)<1)duplicate=true;
+                    if(!duplicate)extra.add(p);
+                }
+                separatedPorts.put(stop,extra);
+            }
+        }
+    }
+    float minimumOverviewStrokeDp;
     private final Map<MetroNetwork.Node, Map<MetroNetwork.Node, List<PointF>>> routedIntervals = new IdentityHashMap<>();
 
     static final class AuthoredTrack {

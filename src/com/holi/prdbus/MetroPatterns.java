@@ -97,6 +97,13 @@ final class MetroPatterns {
         return MetroTimes.validTime(station) ? station : fallback;
     }
 
+    // Different names on opposite sides of one paid interchange. Keep stop lookups distinct.
+    static String passagePeer(String line, String station) {
+        if ("广州5号线".equals(line) && "淘金".equals(station)) return "建设六马路";
+        if (("广州12号线".equals(line) || "广州13号线".equals(line)) && "建设六马路".equals(station)) return "淘金";
+        return null;
+    }
+
     static void rebuildTransfers(List<MetroDataSource.MetroLine> lines) {
         java.util.Map<String, java.util.Map<MetroDataSource.MetroLine, MetroDataSource.Station>> byStation =
                 new java.util.HashMap<>();
@@ -117,6 +124,12 @@ final class MetroPatterns {
                         && TransitRules.validCoordinate(point.lat, point.lon)
                         && GeoUtils.distanceKm(station.lat, station.lon, point.lat, point.lon) <= 1.0)
                     changes.add(other.networkId);
+            }
+            String peer = passagePeer(line.networkId, station.name);
+            if (peer != null && byStation.containsKey(stationKey(peer))) {
+                for (MetroDataSource.MetroLine other : byStation.get(stationKey(peer)).keySet()) {
+                    if (station.name.equals(passagePeer(other.networkId, peer))) changes.add(other.networkId);
+                }
             }
             line.stations.set(i, new MetroDataSource.Station(station.name, station.lat, station.lon,
                     station.segKm, station.segMin, new ArrayList<>(changes), station.branch, station.branchText,

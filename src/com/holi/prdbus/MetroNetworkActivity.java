@@ -312,7 +312,7 @@ public final class MetroNetworkActivity extends ThemedActivity {
         if (routing && planningOnline == online) title = "正在" + title + "…";
         if (hasResult) {
             title += " · " + preview.plan.durationMin + " 分\n"
-                    + Math.max(0, preview.tracks.size() - 1) + " 次换乘 · 查看";
+                    + (preview.tracks.isEmpty()?"步行":preview.transferCount()==0?"直达":preview.transferCount()+" 次换乘") + " · 查看";
         }
         boolean primary = hasResult || (preview == null && !online);
         Button button = Ui.button(this, title, primary ? Ui.PRIMARY : Ui.LIGHT_BLUE,
@@ -359,6 +359,17 @@ public final class MetroNetworkActivity extends ThemedActivity {
             serviceRow.addView(detail);
         }
         box.addView(serviceRow,Ui.matchWrap());
+        for (MetroNetwork.Stop[] passage : network.passages) {
+            if (passage[0] != stop && passage[1] != stop) continue;
+            MetroNetwork.Stop other = passage[0] == stop ? passage[1] : passage[0];
+            TextView link = label("站内换乘至 " + other.name + "  ›\n" + MetroNetwork.passageTimes(), 14, Ui.PRIMARY, false);
+            link.setPadding(dp(4), dp(10), dp(4), dp(14));
+            link.setOnClickListener(v -> { sheet.dismiss(); focusStation(other); select(other); });
+            box.addView(link, Ui.matchWrap());
+        }
+        if (added.contains("广州13号线")) {
+            box.addView(label("13 号线有短线车，往松洲以北请乘坐开往鸦岗的列车。", 13, Ui.MUTED, false), Ui.matchWrap());
+        }
         LinearLayout actions=row();
         actions.addView(button("设为起点",() -> {assign(stop,true);sheet.dismiss();}),weighted());
         Button finish=Ui.button(this,"设为终点",Ui.PRIMARY,Ui.ON_PRIMARY);

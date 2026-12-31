@@ -144,7 +144,9 @@ final class MetroRepository {
             if (rows == null || bundledAt > at || !hasColours(rows)) {
                 List<ChelaileDataSource.GaodeLine> bundledRows = decode(city, bundledRoot);
                 rows = bundledRows;
-                at = bundledAt;
+                at = Math.min(bundledAt, now);
+            } else if ("广州".equals(city)) {
+                retainOpenSections(city, rows, decode(city, bundledRoot));
             }
         } catch (Exception unavailable) { }
         if (rows == null) {
@@ -159,6 +161,39 @@ final class MetroRepository {
         if (rows != null) try {
             SNAPSHOTS.put(city, new CitySnapshot(at, rows, MetroCatalog.build(city, rows, base)));
         } catch (Exception invalid) { }
+    }
+
+    // A newer query timestamp can still return the old split 12/13 or skip Guanqiao.
+    // Compare each direction independently. Extra stations and short turns are OK.
+    static void retainOpenSections(String city, List<ChelaileDataSource.GaodeLine> rows,
+                                   List<ChelaileDataSource.GaodeLine> known) {
+        if (!"广州".equals(city)) return;
+        for (String id : Arrays.asList("广州4号线", "广州12号线", "广州13号线")) {
+            List<ChelaileDataSource.GaodeLine> complete = new ArrayList<>();
+            for (ChelaileDataSource.GaodeLine row : known) {
+                if (row.operatingStatus != 1 || !id.equals(MetroCatalog.identity(city, row.name))) continue;
+                if (id.equals("广州4号线") ? row.stops.contains("官桥")
+                        : row.stops.contains("建设六马路") && row.stops.contains(id.equals("广州12号线") ? "浔峰岗" : "鸦岗"))
+                    complete.add(row);
+            }
+            for (ChelaileDataSource.GaodeLine prior : complete) {
+                boolean found = false;
+                for (ChelaileDataSource.GaodeLine row : rows) {
+                    if (row.operatingStatus != 1 || !id.equals(MetroCatalog.identity(city, row.name))) continue;
+                    int i = 0;
+                    for (String station : row.stops) {
+                        if (station.equals(prior.stops.get(i)) && ++i == prior.stops.size()) { found = true; break; }
+                    }
+                    if (found) break;
+                }
+                if (!found) {
+                    for (Iterator<ChelaileDataSource.GaodeLine> it = rows.iterator(); it.hasNext(); )
+                        if (id.equals(MetroCatalog.identity(city, it.next().name))) it.remove();
+                    rows.addAll(complete);
+                    break;
+                }
+            }
+        }
     }
 
     private static void refresh(List<String> cities) {
@@ -180,6 +215,7 @@ final class MetroRepository {
                 rows = ChelaileDataSource.gaodeMetroCity(city, known);
             }
             if (previous != null && !rows.isEmpty()) {
+                retainOpenSections(city, rows, previous.rows);
                 Set<String> supplied = new HashSet<>();
                 for (ChelaileDataSource.GaodeLine row : rows)
                     supplied.add(MetroCatalog.identity(city, row.name));
